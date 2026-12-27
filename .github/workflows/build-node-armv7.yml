@@ -1,0 +1,29 @@
+name: build-node-armv7
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: chuchuzihang019-coder/dsh-Go
+          ref: main
+          path: dsh
+      - name: Install ARM cross toolchain
+        working-directory: dsh
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf clang-20 libc6-dev:i386 lib32stdc++-13-dev lib32gcc-13-dev linux-libc-dev:i386
+      - name: Build Node 24 armv7l
+        working-directory: dsh
+        run: bash runtime/build-node-armv7.sh
+      - name: Upload Node tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-linux-armv7l
+          path: dsh/runtime/.cache/node/v24.22.3/node-v24.22.3-linux-armv7l.tar.xz
+          compression-level: 0
