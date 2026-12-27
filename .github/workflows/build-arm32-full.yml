@@ -1,0 +1,85 @@
+name: build-arm32-full
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      # GitHub-hosted runners are outside China; the Aliyun mirror gave 502s.
+      DSH_MAVEN_MIRRORS: "0"
+    defaults:
+      run:
+        working-directory: dsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: chuchuzihang019-coder/dsh-Go
+          ref: main
+          path: dsh
+      - name: Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Accept Android licenses
+        run: yes | flutter doctor --android-licenses || true
+      - name: Install NDK 28.2
+        run: |
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -1)
+          yes | "$SDKM" "ndk;28.2.13676358" || true
+          ls "$ANDROID_HOME/ndk" || true
+      - name: Install cross toolchain
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf clang-20 libc6-dev:i386 lib32stdc++-13-dev lib32gcc-13-dev linux-libc-dev:i386 gnupg xz-utils
+      - name: Restore Node armv7 cache
+        uses: actions/cache@v4
+        with:
+          path: dsh/runtime/.cache/node/v24.22.3/node-v24.22.3-linux-armv7l.tar.xz
+          key: node-armv7l-24.22.3-v1
+      - name: Build Node armv7 if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          F=runtime/.cache/node/v24.22.3/node-v24.22.3-linux-armv7l.tar.xz
+          if [ ! -f "$F" ]; then
+            RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w build-node-armv7.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+            if [ -n "$RUN" ] && [ "$RUN" != "null" ]; then
+              mkdir -p runtime/.cache/node/v24.22.3
+              gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n node-linux-armv7l -D runtime/.cache/node/v24.22.3 || true
+            fi
+          fi
+          if [ ! -f "$F" ]; then
+            bash runtime/build-node-armv7.sh
+          fi
+      - name: Build armhf runtime
+        run: |
+          cd runtime
+          bash build-runtime.sh armeabi-v7a
+      - name: Build root-pty for armv7
+        run: python3 -I runtime/root-pty/build.py || true
+      - name: pub get
+        run: flutter pub get
+        working-directory: dsh/app
+      - name: Build arm32 profile (full local)
+        run: cd tooling && bash build-apk.sh -f arm32 --profile --no-companion
+      - name: Check artifact
+        run: |
+          ls -la app/build/app/outputs/flutter-apk/ || true
+          unzip -l app/build/app/outputs/flutter-apk/app-arm32-profile.apk | grep -E "lib/.*\.so|assets/runtime" | head -20 || true
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-go-arm32-full
+          path: |
+            dsh/app/build/app/outputs/flutter-apk/app-arm32-profile.apk
+            dsh/runtime/out/armeabi-v7a/build-report.json
+          if-no-files-found: warn
